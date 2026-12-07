@@ -1,33 +1,42 @@
-> 🚧 **Status: in progress.** Lab build underway; fixtures will be replaced with captured lab telemetry and write-ups added as each technique is validated.
-
 # AD Purple Team Lab
 
 ![detections](https://github.com/kushalmistry/AD-purple-team-lab/actions/workflows/detections.yml/badge.svg)
 
-Detection engineering against common Active Directory attack techniques, built and
-validated in an isolated home lab. Each technique is emulated in the lab, the
-resulting Windows telemetry is captured, and a Sigma detection is written and
-**automatically tested in CI** against both true-positive and benign events.
+Detection engineering against common Active Directory attack techniques, built and validated
+in an isolated home lab. Each technique is emulated from an attacker host, the resulting
+Windows telemetry is captured from the domain controller, and a Sigma detection is written
+and **automatically tested in CI** against both true-positive and benign events.
 
-> Attack emulation follows the TCM Security *Practical Ethical Hacking* AD sections.
-> This repo contains only the defensive side: logging config, detections, tests, and write-ups.
+> Attack emulation follows the TCM Security *Practical Ethical Hacking* AD sections. This
+> repository contains the defensive side: logging configuration, detections, tests, and
+> write-ups.
 
 ## Detection coverage
 
-| Technique | ATT&CK | Rule | Data source | Severity |
-|---|---|---|---|---|
-| Kerberoasting | [T1558.003](https://attack.mitre.org/techniques/T1558/003/) | [kerberoasting_rc4_tgs_request](detections/kerberoasting_rc4_tgs_request.yml) | Security 4769 | Medium |
-| AS-REP roasting | [T1558.004](https://attack.mitre.org/techniques/T1558/004/) | [asrep_roasting_no_preauth](detections/asrep_roasting_no_preauth.yml) | Security 4768 | Medium |
-| DCSync | [T1003.006](https://attack.mitre.org/techniques/T1003/006/) | [dcsync_replication_by_non_dc](detections/dcsync_replication_by_non_dc.yml) | Security 4662 | High |
-| Pass-the-hash / NTLM relay | [T1550.002](https://attack.mitre.org/techniques/T1550/002/), [T1557.001](https://attack.mitre.org/techniques/T1557/001/) | [ntlm_network_logon_keylength_zero](detections/ntlm_network_logon_keylength_zero.yml) | Security 4624 | Medium |
-| Remote service execution | [T1569.002](https://attack.mitre.org/techniques/T1569/002/) | [remote_service_execution_suspicious_imagepath](detections/remote_service_execution_suspicious_imagepath.yml) | System 7045 | High |
+Three detections are validated end to end against telemetry captured from live attacks in the
+lab. Each links to a write-up with the attack commands, the captured events, and the
+signal-from-noise analysis.
+
+| Technique | ATT&CK | Rule | Data source | Write-up | Status |
+|---|---|---|---|---|---|
+| Kerberoasting | [T1558.003](https://attack.mitre.org/techniques/T1558/003/) | [rule](detections/kerberoasting_rc4_tgs_request.yml) | Security 4769 | [docs](docs/detections/kerberoasting.md) | Lab-validated |
+| AS-REP roasting | [T1558.004](https://attack.mitre.org/techniques/T1558/004/) | [rule](detections/asrep_roasting_no_preauth.yml) | Security 4768 | [docs](docs/detections/asrep-roasting.md) | Lab-validated |
+| DCSync | [T1003.006](https://attack.mitre.org/techniques/T1003/006/) | [rule](detections/dcsync_replication_by_non_dc.yml) | Security 4662 | [docs](docs/detections/dcsync.md) | Lab-validated |
+| Pass-the-hash / NTLM | [T1550.002](https://attack.mitre.org/techniques/T1550/002/) | [rule](detections/ntlm_network_logon_keylength_zero.yml) | Security 4624 | -- | Rule + synthetic fixtures (lab validation planned) |
+| Remote service execution | [T1569.002](https://attack.mitre.org/techniques/T1569/002/) | [rule](detections/remote_service_execution_suspicious_imagepath.yml) | System 7045 | -- | Rule + synthetic fixtures (lab validation planned) |
+
+### Highlight
+
+For DCSync, the rule isolated the **24** malicious replication events out of **1,337** total
+Event 4662 records in a one-hour window, filtering the single legitimate DC replication. See
+the [DCSync write-up](docs/detections/dcsync.md).
 
 ## How it works
 
 ```mermaid
 flowchart LR
-    A[Kali: emulate technique] --> B[Windows DC / workstations]
-    B -->|Security, System, Sysmon logs| C[Export-LabEvents.ps1]
+    A[Attacker host: emulate technique] --> B[Windows DC / workstation]
+    B -->|Security / System logs| C[Export-LabEvents.ps1]
     C -->|JSONL fixtures| D[tests/fixtures]
     E[Sigma rules] --> F[CI: sigma check]
     E --> G[CI: pytest replay]
@@ -35,24 +44,27 @@ flowchart LR
     E --> H[CI: pySigma to Splunk SPL]
 ```
 
-1. **Detections** are written in [Sigma](https://github.com/SigmaHQ/sigma), so they are SIEM-agnostic.
+1. **Detections** are written in [Sigma](https://github.com/SigmaHQ/sigma), so they are
+   SIEM-agnostic.
 2. **Fixtures** are flattened Windows events (JSON Lines). Each rule has a `positive.jsonl`
-   (must fire) and a `negative.jsonl` (must stay silent).
+   (must fire) and a `negative.jsonl` (must stay silent). For the three lab-validated rules,
+   these are real captured events; see [`tests/fixtures/README.md`](tests/fixtures/README.md)
+   for provenance.
 3. **`tools/sigma_lite.py`** is a small Sigma evaluator that replays fixtures against rules
-   offline, so detection logic is unit tested like code.
+   offline, so detection logic is unit-tested like code.
 4. **CI** validates every rule with `sigma check`, runs the replay tests, and converts the
-   rules to Splunk SPL with pySigma (published as a build artifact).
+   rules to Splunk SPL with pySigma.
 
 ## Repo layout
 
 ```
-detections/        Sigma rules
-tests/fixtures/    Positive and negative events per rule
-tests/             Replay tests and evaluator unit tests
-tools/sigma_lite.py  Offline Sigma evaluator
-scripts/           Export-LabEvents.ps1 (Windows log export to JSONL)
-lab/               Lab topology and logging setup
-docs/              Per-detection write-ups
+detections/           Sigma rules
+tests/fixtures/        Positive and negative events per rule
+tests/                 Replay tests and evaluator unit tests
+tools/sigma_lite.py    Offline Sigma evaluator
+scripts/               Export-LabEvents.ps1 (Windows log export to JSONL)
+lab/                   Lab topology and logging setup
+docs/detections/       Per-detection write-ups
 ```
 
 ## Run locally
@@ -65,18 +77,11 @@ sigma convert -t splunk --without-pipeline detections/
 python tools/sigma_lite.py events.jsonl     # hunt over an exported log file
 ```
 
-## Adding a detection
-
-1. Emulate the technique in the lab and export events with `scripts/Export-LabEvents.ps1`.
-2. Write the rule in `detections/<name>.yml`.
-3. Add `tests/fixtures/<name>/positive.jsonl` and `negative.jsonl`.
-4. Write it up from [docs/detection-template.md](docs/detection-template.md).
-5. Push. CI must be green.
-
 ## Lab
 
-See [lab/README.md](lab/README.md) for topology and [lab/logging-setup.md](lab/logging-setup.md)
-for the audit policy, SACL, and Sysmon configuration the rules depend on.
+See [`lab/README.md`](lab/README.md) for topology and
+[`lab/logging-setup.md`](lab/logging-setup.md) for the audit policy, SACL, and Sysmon
+configuration the rules depend on.
 
 ## Disclaimer
 
